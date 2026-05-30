@@ -7,6 +7,33 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local player = Players.LocalPlayer
 local PlayerGui = player:WaitForChild("PlayerGui")
 local SafeParent = (pcall(function() return gethui() end) and gethui()) or PlayerGui
+local isUnloaded = false
+local JobToken = 0
+local function ShouldStop(zoneName)
+    return ForceHome or not (_G.FarmBosses and _G.FarmBosses[zoneName])
+end
+
+local function StopAllActivities()
+    ForceHome = true
+    JobToken += 1
+
+    -- stop boss farms
+    for k in pairs(_G.FarmBosses) do
+        _G.FarmBosses[k] = false
+    end
+
+    -- stop autos
+    AutoCollectMoney = false
+    AutoClaimPlaytime = false
+    AutoRebirth = false
+    AutoUpgradeSpeed = false
+    AutoUpgradeAllBrainrot = false
+    AutoUpgradeSpecificBrainrot = false
+    AutoCollectEgg = false
+    autoSellEnabled = false
+    SpeedBypassActive = false
+    removeDetectors = false
+end
 
 -- ลบ UI เก่าทิ้ง
 if SafeParent:FindFirstChild("ZENO_LUCKY_HUB") then 
@@ -381,22 +408,50 @@ local function CreateStepperToggleUI(parent, text, defaultVal, minVal, maxVal, c
     end)
 end
 
-local function CreateButtonUI(parent, text, callback)
-    local Btn = Instance.new("TextButton", parent)
-    Btn.Size = UDim2.new(1, -20, 0, 35)
-    Btn.BackgroundColor3 = Theme.SurfaceLight
-    Btn.Text = text
-    Btn.TextColor3 = Theme.Text
-    Btn.TextSize = 12
-    Btn.Font = Enum.Font.GothamBold
-    Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 6)
+local function UnloadUI()
+    if isUnloaded then return end
+    isUnloaded = true
 
-    Btn.MouseButton1Click:Connect(function()
-        TweenService:Create(Btn, TweenInfo.new(0.1), {BackgroundColor3 = Theme.Accent}):Play()
-        callback(Btn)
-        task.wait(0.1)
-        TweenService:Create(Btn, TweenInfo.new(0.2), {BackgroundColor3 = Theme.SurfaceLight}):Play()
-    end)
+    -- stop ALL toggles safely
+    AutoCollectMoney = false
+    AutoClaimPlaytime = false
+    AutoRebirth = false
+    AutoUpgradeSpeed = false
+    AutoUpgradeAllBrainrot = false
+    AutoUpgradeSpecificBrainrot = false
+    SpeedBypassActive = false
+    removeDetectors = false
+    AutoCollectEgg = false
+    autoSellEnabled = false
+
+    if _G.FarmBosses then
+        for k in pairs(_G.FarmBosses) do
+            _G.FarmBosses[k] = false
+        end
+    end
+
+    -- stop render loop
+    if SpeedConnection then
+        SpeedConnection:Disconnect()
+        SpeedConnection = nil
+    end
+
+    -- clear cached tables
+    if touched then
+        table.clear(touched)
+    end
+
+    if RainConnection then
+        RainConnection:Disconnect()
+        RainConnection = nil
+    end
+
+    -- destroy UI safely
+    if ScreenGui and ScreenGui.Parent then
+        ScreenGui:Destroy()
+    end
+
+    print("UI Unloaded Successfully")
 end
 
 -- ================= [ SERVICES / REMOTES ] ================= --
@@ -427,6 +482,27 @@ local collectEggRemote = GetRemote("EventService", "CollectEgg")
 
 
 local MainTab = CreateTab("Main")
+local function CreateButtonUI(parent, text, callback)
+    local Button = Instance.new("TextButton", parent)
+    Button.Size = UDim2.new(1, -20, 0, 40)
+    Button.BackgroundColor3 = Theme.SurfaceLight
+    Button.Text = text
+    Button.TextColor3 = Theme.Text
+    Button.Font = Enum.Font.GothamBold
+    Button.TextSize = 12
+
+    Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 6)
+
+    Button.MouseButton1Click:Connect(function()
+        pcall(callback)
+    end)
+
+    return Button
+end
+
+CreateButtonUI(MainTab, "🛑 UNLOAD SCRIPT", function()
+    UnloadUI()
+end)
 local ZoneTab = CreateTab("Zone")
 local CollectTab = CreateTab("Collect")
 local DetailsTab = CreateTab("Details")
@@ -641,10 +717,33 @@ end)
 
 -- 3. TP Home
 CreateButtonUI(MainTab, "Teleport Home", function()
+    -- HARD CANCEL EVERYTHING
+    StopAllActivities()
+
+    -- increment token AGAIN to invalidate any mid-loop execution
+    JobToken += 1
+    local myToken = JobToken
+
+    task.wait(0.1)
+
+    -- teleport
     local char = player.Character
-    if char and char:FindFirstChild("HumanoidRootPart") then
-        char.HumanoidRootPart.CFrame = SPAWN_POS
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if hrp then
+        hrp.CFrame = SPAWN_POS
     end
+
+    -- DO NOT reset ForceHome
+    -- DO NOT restart systems automatically
+
+    -- safety watcher (optional but recommended)
+    task.spawn(function()
+        task.wait(1)
+
+        -- if something restarted, kill it again
+        if myToken ~= JobToken then return end
+        StopAllActivities()
+    end)
 end)
 
 -- 4. Auto Collect Egg & Hat 🥚🎩
@@ -680,8 +779,10 @@ _G.FarmBosses = {}
 
 local function StartBossFarm(zoneName)
     task.spawn(function()
-        while _G.FarmBosses[zoneName] do
+        while not ShouldStop(zoneName) do
+            if ShouldStop(zoneName) then return end
             pcall(function()
+                if ShouldStop(zoneName) then return end
                 local char = player.Character or player.CharacterAdded:Wait()
                 local root = char:WaitForChild("HumanoidRootPart", 5)
                 local humanoid = char:WaitForChild("Humanoid", 5)
@@ -692,22 +793,39 @@ local function StartBossFarm(zoneName)
                 local target = zonesFolder and zonesFolder:WaitForChild(zoneName, 5)
 
                 if not root or not humanoid or not modelsFolder or not target then return end
-
+                if ShouldStop(zoneName) then return end
+                
+                if ShouldStop(zoneName) then return end
                 root.CFrame = CFrame.new(715, 39, -2122)
                 task.wait(0.3)
                 
                 humanoid:MoveTo(Vector3.new(710, 39, -2122))
                 
                 local ownedModel = nil
-                repeat
-                    task.wait(0.3)
+                
+                local t = 0
+                local timeout = 6
+                
+                while t < timeout and not ShouldStop(zoneName) do
                     for _, obj in ipairs(modelsFolder:GetChildren()) do
                         if obj:IsA("Model") and obj:GetAttribute("OwnerId") == userId then
                             ownedModel = obj
                             break
                         end
                     end
-                until ownedModel ~= nil or not _G.FarmBosses[zoneName]
+                    
+                    if ownedModel then break end
+                    
+                    task.wait(0.3)
+                    t += 0.3
+                end
+                
+                if ShouldStop(zoneName) then return end
+                
+                if not ownedModel then
+                    warn("Owned model not found (timeout)")
+                    return
+                end
                 
                 if not _G.FarmBosses[zoneName] then return end
                 
@@ -750,6 +868,7 @@ local function StartBossFarm(zoneName)
                 local newChar = player.Character
                 local newRoot = newChar and newChar:WaitForChild("HumanoidRootPart", 5)
                 if newRoot then
+                if ShouldStop(zoneName) then return end
                     newRoot.CFrame = CFrame.new(737, 39, -2118)
                 end
                 
@@ -759,20 +878,37 @@ local function StartBossFarm(zoneName)
     end)
 end
 
-CreateToggleUI(ZoneTab, "🟢 Auto Boss 14 🤖", function(active)
-    _G.FarmBosses["base14"] = active
-    if active then StartBossFarm("base14") end
-end)
+local function GetBossZones()
+    local zonesFolder = workspace:FindFirstChild("CollectZones")
+    if not zonesFolder then return {} end
 
-CreateToggleUI(ZoneTab, "🟢 Auto Boss 15 👾", function(active)
-    _G.FarmBosses["base15"] = active
-    if active then StartBossFarm("base15") end
-end)
+    local zones = {}
 
-CreateToggleUI(ZoneTab, "🟢 Auto Boss 16 👑", function(active)
-    _G.FarmBosses["base16"] = active
-    if active then StartBossFarm("base16") end
-end)
+    for _, z in ipairs(zonesFolder:GetChildren()) do
+        if z:IsA("BasePart") or z:IsA("Model") then
+            table.insert(zones, z.Name)
+        end
+    end
+
+    table.sort(zones)
+    return zones
+end
+
+local function CreateBossUI()
+    local zones = GetBossZones()
+
+    for _, zoneName in ipairs(zones) do
+        CreateToggleUI(ZoneTab, "🟢 Auto Boss " .. zoneName, function(active)
+            _G.FarmBosses[zoneName] = active
+
+            if active then
+                StartBossFarm(zoneName)
+            end
+        end)
+    end
+end
+
+CreateBossUI()
 
 -- [ COLLECT TAB ] --
 
@@ -787,42 +923,58 @@ local function GetMyPlot()
 end
 
 local AutoCollectMoney = false
+local touched = {}
+
 CreateToggleUI(CollectTab, "🟢 Auto Collect Money 💸", function(active)
     AutoCollectMoney = active
+
     if active then
         task.spawn(function()
+
+            local function getHRP()
+                local char = player.Character
+                return char and char:FindFirstChild("HumanoidRootPart")
+            end
+
             while AutoCollectMoney do
-                pcall(function()
-                    local char = player.Character
-                    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-                    
-                    local searchArea = GetMyPlot() or workspace:FindFirstChild("Plots")
-                    
-                    if hrp and searchArea then
-                        for _, obj in ipairs(searchArea:GetDescendants()) do
-                            if not AutoCollectMoney then break end
-                            
-                            if obj:IsA("TextLabel") or obj:IsA("TextButton") then
-                                if string.find(obj.Text, "%$") then
-                                    local gui = obj:FindFirstAncestorWhichIsA("SurfaceGui") or obj:FindFirstAncestorWhichIsA("BillboardGui")
-                                    if gui and gui.Parent and gui.Parent:IsA("BasePart") then
-                                        local targetPart = gui.Parent
-                                        
-                                        if firetouchinterest then
-                                            firetouchinterest(hrp, targetPart, 0)
-                                            task.wait()
-                                            firetouchinterest(hrp, targetPart, 1)
-                                        else
-                                            hrp.CFrame = targetPart.CFrame * CFrame.new(0, 2, 0)
-                                            task.wait(0.1) 
-                                        end
+                local hrp = getHRP()
+                local searchArea = GetMyPlot() or workspace:FindFirstChild("Plots")
+
+                if hrp and searchArea then
+
+                    for _, obj in ipairs(searchArea:GetDescendants()) do
+                        if not AutoCollectMoney then break end
+
+                        -- reset cache slowly (prevents memory buildup)
+                        if math.random(1, 200) == 1 then
+                            touched = {}
+                        end
+
+                        if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+                            if obj.Text and obj.Text:find("%$") then
+
+                                local gui =
+                                    obj:FindFirstAncestorWhichIsA("SurfaceGui")
+                                    or obj:FindFirstAncestorWhichIsA("BillboardGui")
+
+                                local part = gui and gui.Parent
+                                if part and part:IsA("BasePart") and not touched[part] then
+                                    touched[part] = true
+
+                                    if firetouchinterest then
+                                        firetouchinterest(hrp, part, 0)
+                                        task.wait()
+                                        firetouchinterest(hrp, part, 1)
+                                    else
+                                        hrp.CFrame = part.CFrame * CFrame.new(0, 2, 0)
                                     end
                                 end
                             end
                         end
                     end
-                end)
-                task.wait(1.5) 
+                end
+
+                task.wait(1.2)
             end
         end)
     end
@@ -837,7 +989,8 @@ CreateToggleUI(CollectTab, "🟢 Auto Ready 🎁", function(active)
                 for i = 1, 12 do
                     if not AutoClaimPlaytime then break end
                     pcall(function() claimGift:InvokeServer(i) end)
-                    task.wait(0.2)
+                    if JobToken ~= myToken then return end
+                    task.wait(0.05)
                 end
                 task.wait(5)
             end
