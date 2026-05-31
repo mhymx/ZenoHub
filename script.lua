@@ -44,6 +44,12 @@ end
 local SPAWN_POS = CFrame.new(715, 39, -2122)
 local WALK_POS = Vector3.new(710, 39, -2122)
 local RESPAWN_POS = CFrame.new(737, 39, -2118)
+local function Teleport(hrp, pos)
+    if not hrp then return end
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+    hrp.CFrame = CFrame.new(pos)
+end
 
 -- [[ THEME SETUP ]] --
 local Theme = {
@@ -772,107 +778,100 @@ CreateToggleUI(MainTab, "🟢 Auto Collect Egg & Hat 🥚🎩 (Fast)", function(
     end
 end)
 
-
 -- [ ZONE TAB ] --
 
 _G.FarmBosses = {}
 
 local function StartBossFarm(zoneName)
     task.spawn(function()
+
+        local modelsFolder = workspace:WaitForChild("RunningModels")
+        local zonesFolder = workspace:WaitForChild("CollectZones")
+        local target = zonesFolder:WaitForChild(zoneName)
+
         while not ShouldStop(zoneName) do
-            if ShouldStop(zoneName) then return end
             pcall(function()
-                if ShouldStop(zoneName) then return end
+
+                if not _G.FarmBosses[zoneName] then return end
+
                 local char = player.Character or player.CharacterAdded:Wait()
                 local root = char:WaitForChild("HumanoidRootPart", 5)
                 local humanoid = char:WaitForChild("Humanoid", 5)
-                local userId = player.UserId
-                
-                local modelsFolder = workspace:WaitForChild("RunningModels", 5)
-                local zonesFolder = workspace:WaitForChild("CollectZones", 5)
-                local target = zonesFolder and zonesFolder:WaitForChild(zoneName, 5)
 
-                if not root or not humanoid or not modelsFolder or not target then return end
-                if ShouldStop(zoneName) then return end
-                
-                if ShouldStop(zoneName) then return end
+                if not root or not humanoid then return end
+
+                -- STEP 1: base setup
                 root.CFrame = CFrame.new(715, 39, -2122)
-                task.wait(0.3)
-                
+                task.wait(0.2)
+
                 humanoid:MoveTo(Vector3.new(710, 39, -2122))
-                
+
+                -- STEP 2: replication buffer scan (IMPORTANT RESTORE)
                 local ownedModel = nil
-                
                 local t = 0
-                local timeout = 6
-                
-                while t < timeout and not ShouldStop(zoneName) do
+
+                while t < 6 and not ownedModel do
                     for _, obj in ipairs(modelsFolder:GetChildren()) do
-                        if obj:IsA("Model") and obj:GetAttribute("OwnerId") == userId then
+                        if obj:IsA("Model") and obj:GetAttribute("OwnerId") == player.UserId then
                             ownedModel = obj
                             break
                         end
                     end
-                    
-                    if ownedModel then break end
-                    
-                    task.wait(0.3)
-                    t += 0.3
+
+                    task.wait(0.25)
+                    t += 0.25
                 end
-                
-                if ShouldStop(zoneName) then return end
-                
-                if not ownedModel then
-                    warn("Owned model not found (timeout)")
-                    return
-                end
-                
+
+                if not ownedModel then return end
+
                 if not _G.FarmBosses[zoneName] then return end
-                
+
+                -- STEP 3: main action
                 if ownedModel.PrimaryPart then
                     ownedModel:SetPrimaryPartCFrame(target.CFrame)
                 else
                     local part = ownedModel:FindFirstChildWhichIsA("BasePart")
-                    if part then
-                        part.CFrame = target.CFrame
-                    end
+                    if part then part.CFrame = target.CFrame end
                 end
-                
-                task.wait(0.7)
-                
-                if ownedModel and ownedModel.Parent == modelsFolder then
+
+                task.wait(0.5)
+
+                -- STEP 4: finish drop
+                if ownedModel.Parent == modelsFolder then
+                    local cf = target.CFrame * CFrame.new(0, -5, 0)
+
                     if ownedModel.PrimaryPart then
-                        ownedModel:SetPrimaryPartCFrame(target.CFrame * CFrame.new(0, -5, 0))
+                        ownedModel:SetPrimaryPartCFrame(cf)
                     else
                         local part = ownedModel:FindFirstChildWhichIsA("BasePart")
-                        if part then
-                            part.CFrame = target.CFrame * CFrame.new(0, -5, 0)
-                        end
+                        if part then part.CFrame = cf end
                     end
                 end
-                
-                repeat
-                    task.wait(0.3)
-                until not _G.FarmBosses[zoneName] or (ownedModel == nil or ownedModel.Parent ~= modelsFolder)
-                
-                if not _G.FarmBosses[zoneName] then return end
-                
-                local oldCharacter = player.Character
-                repeat
-                    task.wait(0.2)
-                until not _G.FarmBosses[zoneName] or (player.Character ~= oldCharacter and player.Character ~= nil)
-                
-                if not _G.FarmBosses[zoneName] then return end
-                task.wait(0.4)
-                
-                local newChar = player.Character
-                local newRoot = newChar and newChar:WaitForChild("HumanoidRootPart", 5)
+
+                -- STEP 5: wait until cleared (safe sync)
+                while ownedModel
+                    and ownedModel.Parent == modelsFolder
+                    and _G.FarmBosses[zoneName] do
+                    task.wait(0.1)
+                end
+
+                -- STEP 6: character sync (KEEP THIS STABILITY POINT)
+                local oldChar = player.Character
+                repeat task.wait(0.2)
+                until not _G.FarmBosses[zoneName]
+                    or player.Character ~= oldChar
+
+                task.wait(0.3)
+
+                -- STEP 7: return
+                local newRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
                 if newRoot then
-                if ShouldStop(zoneName) then return end
                     newRoot.CFrame = CFrame.new(737, 39, -2118)
                 end
-                
-                task.wait(2.1)
+
+                -- small cooldown (NOT 2.1s anymore)
+                task.wait(0.8)
+
             end)
         end
     end)
@@ -901,6 +900,102 @@ local function CreateBossUI()
         CreateToggleUI(ZoneTab, "🟢 Auto Boss " .. zoneName, function(active)
             _G.FarmBosses[zoneName] = active
 
+            if active then
+                StartBossFarm(zoneName)
+            end
+        end)
+    end
+end
+
+CreateBossUI()
+
+local function GetBossZones()
+    local zonesFolder = workspace:FindFirstChild("CollectZones")
+    if not zonesFolder then return {} end
+
+    local zones = {}
+
+    for _, z in ipairs(zonesFolder:GetChildren()) do
+        if z:IsA("BasePart") or z:IsA("Model") then
+            table.insert(zones, z.Name)
+        end
+    end
+
+    table.sort(zones)
+    return zones
+end
+
+local function CreateBossUI()
+
+    local zones = GetBossZones()
+
+    for _, zoneName in ipairs(zones) do
+        CreateToggleUI(ZoneTab, "🟢 Auto Boss " .. zoneName, function(active)
+            _G.FarmBosses[zoneName] = active
+
+            if active then
+                StartBossFarm(zoneName)
+            end
+        end)
+    end
+end
+
+CreateBossUI()
+
+local function GetBossZones()
+    local zonesFolder = workspace:FindFirstChild("CollectZones")
+    if not zonesFolder then return {} end
+
+    local zones = {}
+
+    for _, z in ipairs(zonesFolder:GetChildren()) do
+        if z:IsA("BasePart") or z:IsA("Model") then
+            table.insert(zones, z.Name)
+        end
+    end
+
+    table.sort(zones)
+    return zones
+end
+
+local function CreateBossUI()
+    local zones = GetBossZones()
+
+    for _, zoneName in ipairs(zones) do
+        CreateToggleUI(ZoneTab, "🟢 Auto Boss " .. zoneName, function(active)
+            _G.FarmBosses[zoneName] = active
+
+            if active then
+                StartBossFarm(zoneName)
+            end
+        end)
+    end
+end
+
+CreateBossUI()
+
+-- ================= UI (OUTSIDE FUNCTION) =================
+
+local function GetBossZones()
+    local folder = workspace:FindFirstChild("CollectZones")
+    if not folder then return {} end
+
+    local zones = {}
+
+    for _, z in ipairs(folder:GetChildren()) do
+        table.insert(zones, z.Name)
+    end
+
+    table.sort(zones)
+    return zones
+end
+
+local function CreateBossUI()
+    local zones = GetBossZones()
+
+    for _, zoneName in ipairs(zones) do
+        CreateToggleUI(ZoneTab, "🟢 Auto Boss " .. zoneName, function(active)
+            _G.FarmBosses[zoneName] = active
             if active then
                 StartBossFarm(zoneName)
             end
