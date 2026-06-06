@@ -526,7 +526,8 @@ local ADMIN_BRAINROTS = {
     ["i2perfectini_foxinini"] = true,
     ["dojonini_assassini"] = true,
     ["magiani_tankiani"] = true,
-    ["glitchy"] = true
+    ["glitchy"] = true,
+    ["ulito_bandito"] = true
 }
 
 local function stripMutation(name)
